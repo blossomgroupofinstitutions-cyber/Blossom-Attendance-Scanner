@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blossom Smart Attendance</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f0f6f1;font-family:Arial;color:#17452c}
+header{background:linear-gradient(135deg,#075b36,#16945a);color:white;text-align:center;padding:25px;border-radius:0 0 24px 24px}
+h1{margin:5px;font-size:25px}
+main{max-width:480px;margin:22px auto;padding:0 15px}
+.card{background:white;padding:20px;border-radius:18px;box-shadow:0 4px 18px #0001;margin-bottom:16px}
+button{width:100%;padding:15px;border:0;border-radius:11px;background:#087a45;color:white;font-size:16px;font-weight:bold;margin-top:10px}
+button:disabled{opacity:.5}
+#reader{width:100%;margin-top:15px;overflow:hidden}
+.status{background:#edf5ef;padding:15px;border-radius:10px;margin-top:12px;white-space:pre-line;overflow-wrap:anywhere}
+input{width:100%;padding:14px;border:1px solid #ccdccc;border-radius:10px;font-size:16px}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<header>
+<h1>🌿 BLOSSOM</h1>
+<p>GROUP OF INSTITUTIONS</p>
+<p>SMART ATTENDANCE SCANNER</p>
+</header>
+<main>
+<div class="card">
+<h3>Teacher Access</h3>
+<input id="pin" type="password" placeholder="Teacher PIN">
+<button id="login">Unlock Scanner</button>
+<div id="loginStatus" class="status">Enter your authorised PIN.</div>
+</div>
+<div class="card hidden" id="scannerCard">
+<h3>QR Attendance Scanner</h3>
+<div id="reader"></div>
+<button id="start">Start Camera</button>
+<button id="stop">Stop Camera</button>
+<div id="status" class="status">Ready to scan.</div>
+</div>
+<div class="card hidden" id="manualCard">
+<h3>Manual Roll Number</h3>
+<input id="roll" placeholder="Enter roll number">
+<button id="submit">Submit Attendance</button>
+</div>
+<div class="card hidden" id="resultCard">
+<h3>Latest Attendance</h3>
+<div id="result" class="status"></div>
+</div>
+</main>
+<script>
+const BACKEND_URL = "PASTE_YOUR_APPS_SCRIPT_EXEC_URL_HERE";
+let pin="";
+let scanner=null;
+let running=false;
+let busy=false;
+
+function callBackend(action,roll){
+  return fetch(BACKEND_URL,{
+    method:"POST",
+    headers:{"Content-Type":"text/plain;charset=utf-8"},
+    body:JSON.stringify({action:action,pin:pin,rollNumber:roll})
+  }).then(r=>r.json());
+}
+
+document.getElementById("login").onclick=async()=>{
+  pin=document.getElementById("pin").value.trim();
+  if(!pin)return;
+  const button=document.getElementById("login");
+  button.disabled=true;
+  try{
+    const data=await callBackend("verify","");
+    if(data.success){
+      document.getElementById("loginStatus").textContent="Access granted.";
+      document.getElementById("scannerCard").classList.remove("hidden");
+      document.getElementById("manualCard").classList.remove("hidden");
+      document.getElementById("resultCard").classList.remove("hidden");
+    }else{
+      document.getElementById("loginStatus").textContent=data.message;
+    }
+  }catch(e){
+    document.getElementById("loginStatus").textContent="Connection error: "+e.message;
+  }
+  button.disabled=false;
+};
+
+async function startCamera(){
+  if(running||busy)return;
+  if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){
+    document.getElementById("status").textContent="Secure camera access is unavailable.";
+    return;
+  }
+  if(typeof Html5Qrcode==="undefined"){
+    document.getElementById("status").textContent="QR library failed to load.";
+    return;
+  }
+  try{
+    document.getElementById("status").textContent="Requesting camera permission...";
+    scanner=new Html5Qrcode("reader");
+    const cameras=await Html5Qrcode.getCameras();
+    if(!cameras.length)throw new Error("No camera found.");
+    const rear=cameras.find(c=>/back|rear|environment/i.test(c.label));
+    await scanner.start(rear?rear.id:cameras[cameras.length-1].id,
+      {fps:10,qrbox:{width:240,height:240}},
+      text=>submitRoll(text),
+      ()=>{}
+    );
+    running=true;
+    document.getElementById("status").textContent="Camera ready. Scan a student QR code.";
+  }catch(e){
+    document.getElementById("status").textContent="Camera error: "+e.message;
+  }
+}
+
+async function stopCamera(){
+  if(scanner&&running){
+    try{await scanner.stop();await scanner.clear();}catch(e){}
+  }
+  running=false;
+  scanner=null;
+  document.getElementById("status").textContent="Camera stopped.";
+}
+
+async function submitRoll(roll){
+  if(busy)return;
+  busy=true;
+  document.getElementById("status").textContent="Processing "+roll+"...";
+  await stopCamera();
+  try{
+    const data=await callBackend("scan",roll.trim());
+    document.getElementById("result").textContent=
+      data.success?
+      data.student+" | "+data.action+" | "+data.time:
+      data.message;
+  }catch(e){
+    document.getElementById("result").textContent="Connection error: "+e.message;
+  }
+  document.getElementById("status").textContent="Scan processed. Press Start Camera for next student.";
+  busy=false;
+}
+
+document.getElementById("start").onclick=startCamera;
+document.getElementById("stop").onclick=stopCamera;
+document.getElementById("submit").onclick=()=>{
+  const roll=document.getElementById("roll").value.trim();
+  if(roll)submitRoll(roll);
+};
+</script>
+</body>
+</html>
